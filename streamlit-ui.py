@@ -8,6 +8,7 @@ import json
 
 import httpx
 import streamlit as st
+import os
 
 WORKDIR_CMD = "ai-engineering-bootcamp-v2/week-1v2"
 MODELS = ["gpt-4o-mini", "gpt-4o", "o3-mini"]
