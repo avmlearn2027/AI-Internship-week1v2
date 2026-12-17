@@ -1,7 +1,9 @@
 """Unit tests for Pinecone vector store (documents & vectors APIs), chunking, and routes."""
 
+import importlib.util
 import os
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -550,6 +552,65 @@ class VectorStoreTests(unittest.TestCase):
         self.assertTrue(body["attempts"][1]["ok"])
         prompt_sent = fake_openai.chat.completions.parse.call_args.kwargs["messages"][0]["content"]
         self.assertIn("(No relevant chunks retrieved.)", prompt_sent)
+
+
+class StreamlitUiHelperTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        ui_path = Path(__file__).resolve().parent / "streamlit-ui.py"
+        spec = importlib.util.spec_from_file_location("streamlit_ui", ui_path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        cls.ui = module
+
+    def test_api_base_url_reads_env_or_defaults(self) -> None:
+        with patch("dotenv.load_dotenv"), patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(self.ui.get_default_api_base_url(), "http://127.0.0.1:8000")
+        with patch("dotenv.load_dotenv"), patch.dict(
+            os.environ, {"API_BASE_URL": "https://my-rag-api.onrender.com"}, clear=True
+        ):
+            self.assertEqual(self.ui.get_default_api_base_url(), "https://my-rag-api.onrender.com")
+
+    def test_payload_builders(self) -> None:
+        self.assertEqual(
+            self.ui.build_ingest_payload("doc-1", "hello", "notes.md"),
+            {"document_id": "doc-1", "text": "hello", "metadata": {"source": "notes.md"}},
+        )
+        self.assertEqual(
+            self.ui.build_ingest_payload("doc-1", "hello", ""),
+            {"document_id": "doc-1", "text": "hello"},
+        )
+        self.assertEqual(
+            self.ui.build_ask_payload("What is RAG?", "gpt-4o-mini", 5, False),
+            {"question": "What is RAG?", "model": "gpt-4o-mini", "top_k": 5, "force_bad": False},
+        )
+
+    def test_extract_citations_and_refusal_detection(self) -> None:
+        self.assertEqual(
+            self.ui.extract_citations("PTO is 20 days [pto-policy] and rolls over [pto-policy] per [hr-faq]."),
+            ["pto-policy", "hr-faq"],
+        )
+        self.assertFalse(
+            self.ui.is_refusal_response(
+                {
+                    "answer": {"answer": "PTO is 20 days [pto-policy].", "confidence": 0.9, "sources_needed": True},
+                    "retrieved_chunk_ids": ["pto-policy::chunk_0"],
+                }
+            )
+        )
+        self.assertTrue(
+            self.ui.is_refusal_response(
+                {
+                    "answer": {
+                        "answer": "The provided context does not contain enough information to answer the question.",
+                        "confidence": 0.1,
+                        "sources_needed": False,
+                    },
+                    "retrieved_chunk_ids": [],
+                }
+            )
+        )
 
 
 if __name__ == "__main__":
